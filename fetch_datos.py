@@ -4,6 +4,7 @@ import time
 import unicodedata
 from pathlib import Path
 from datetime import datetime, timezone
+from urllib.parse import quote, quote_plus
 
 import pandas as pd
 import requests
@@ -110,6 +111,18 @@ def api_get(path, params=None):
 
     params = dict(params or {}, api_key=clave)
 
+    def seguro(valor):
+        texto = str(valor)
+
+        for secreto in {
+            clave,
+            quote(clave, safe=""),
+            quote_plus(clave)
+        }:
+            texto = texto.replace(secreto, "[OCULTO]")
+
+        return " ".join(texto.split())[:300]
+
     try:
         response = requests.get(
             BASE_URL + path,
@@ -124,27 +137,39 @@ def api_get(path, params=None):
             f"({type(exc).__name__})."
         ) from None
 
-    if response.status_code != 200:
-        raise RuntimeError(
-            f"iSports respondio HTTP {response.status_code}. "
-            "Revisa acceso y cuota."
-        )
-
     try:
         payload = response.json()
 
     except ValueError:
         raise RuntimeError(
-            "iSports no devolvio JSON valido."
+            f"iSports HTTP {response.status_code}: "
+            "respuesta no JSON."
         ) from None
 
+    if not isinstance(payload, dict):
+        raise RuntimeError(
+            f"iSports HTTP {response.status_code}: "
+            "formato JSON inesperado."
+        )
+
+    codigo = seguro(
+        payload.get("code", "ausente")
+    )
+
+    mensaje = seguro(
+        payload.get("message")
+        or payload.get("msg")
+        or "Sin mensaje del proveedor"
+    )
+
     if (
-        not isinstance(payload, dict)
+        response.status_code != 200
         or payload.get("code") not in (0, "0")
     ):
         raise RuntimeError(
-            "iSports rechazo la consulta. "
-            "Revisa la clave, plan y limites."
+            f"iSports HTTP {response.status_code} | "
+            f"Codigo API: {codigo} | "
+            f"Mensaje: {mensaje}"
         )
 
     contenido = payload.get("data")
@@ -154,8 +179,8 @@ def api_get(path, params=None):
 
     if isinstance(contenido, dict):
         listas = [
-            x for x in contenido.values()
-            if isinstance(x, list)
+            valor for valor in contenido.values()
+            if isinstance(valor, list)
         ]
 
         if len(listas) == 1:
@@ -341,8 +366,11 @@ def convertir_partidos(partidos, codigo, league_id):
         ).lower()
 
         if status not in {
-            "-1", "ft", "finished",
-            "complete", "completed"
+            "-1",
+            "ft",
+            "finished",
+            "complete",
+            "completed"
         }:
             continue
 
@@ -383,8 +411,7 @@ def convertir_partidos(partidos, codigo, league_id):
 
         extra = item.get("extraExplain") or {}
 
-        # Utilizar marcador de tiempo reglamentario
-        # cuando el proveedor informa una prorroga.
+        # Marcador de tiempo reglamentario.
 
         if (
             isinstance(extra, dict)
@@ -426,9 +453,7 @@ def convertir_partidos(partidos, codigo, league_id):
             "HG": hg,
             "AG": ag,
             "League": nombre,
-            "Season": (
-                item.get("season") or temporada
-            ),
+            "Season": item.get("season") or temporada,
             "Country": pais,
             "Round": item.get("round", ""),
             "Status": "FT",
@@ -506,7 +531,7 @@ def guardar_liga(ruta, anterior, nuevos):
         ["HG", "AG"]
     ].astype(int)
 
-    # Eliminar duplicados por ID de partido.
+    # Eliminar duplicados por ID.
 
     con_id = (
         df["MatchId"].notna()
@@ -540,7 +565,7 @@ def guardar_liga(ruta, anterior, nuevos):
         ascending=[False, True, True]
     )
 
-    # Comprobar que no se pierdan resultados recientes.
+    # Comprobar que la fecha maxima no retroceda.
 
     if not anterior.empty:
 
@@ -566,7 +591,7 @@ def guardar_liga(ruta, anterior, nuevos):
                 "Se conserva el CSV original."
             )
 
-    # Guardado mediante archivo temporal.
+    # Guardado seguro mediante archivo temporal.
 
     tmp = ruta.with_suffix(".csv.tmp")
 
@@ -579,7 +604,6 @@ def guardar_liga(ruta, anterior, nuevos):
     os.replace(tmp, ruta)
 
     print("=" * 60)
-
     print(f"ARCHIVO ACTUALIZADO: {ruta.name}")
     print(f"Partidos anteriores: {len(anterior)}")
     print(f"Partidos actuales: {len(df)}")
@@ -637,8 +661,6 @@ def main():
         (nombre, archivo, _, _)
     ) in enumerate(LIGAS.items()):
 
-        # Pausa para respetar el limite de consultas.
-
         if i:
             time.sleep(61)
 
@@ -659,7 +681,6 @@ def main():
             }
 
             # Consultar temporada vigente.
-            # Permite especificarla manualmente.
 
             season = os.environ.get(
                 f"ISPORTS_SEASON_{codigo}",
