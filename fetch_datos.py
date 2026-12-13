@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 # API KEY DE iSPORTS
 # Si esta key no funciona, reemplázala por la que aparece exactamente en tu panel.
-API_KEY_ISPORTS = "Gv9HDzJfotLuAtFB"
+API_KEY_ISPORTS = os.environ["ISPORTS_API_KEY"]
 
 BASE_URL = "http://api.isportsapi.com"
 
